@@ -1,28 +1,23 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
-
+use App\Http\Controllers\Api\AdminUserController;
+use App\Http\Controllers\Api\AssessmentAttemptController;
+use App\Http\Controllers\Api\AssessmentQuizController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BatchController;
 use App\Http\Controllers\Api\ContactMessageController;
 use App\Http\Controllers\Api\CourseController;
+use App\Http\Controllers\Api\CourseLessonController;
+use App\Http\Controllers\Api\CourseSectionController;
 use App\Http\Controllers\Api\HelloController;
 use App\Http\Controllers\Api\ProductController;
-use App\Http\Controllers\Api\ServiceController;
-use App\Http\Controllers\Api\QuizController;
 use App\Http\Controllers\Api\QuizAttemptController;
+use App\Http\Controllers\Api\QuizController;
 use App\Http\Controllers\Api\QuizResultController;
-use App\Http\Controllers\Api\CourseSectionController;
-use App\Http\Controllers\Api\CourseLessonController;
-use App\Http\Controllers\Api\AdminUserController;
+use App\Http\Controllers\Api\ServiceController;
 use App\Http\Controllers\Api\StudentAuthController;
 use App\Http\Controllers\Api\StudentController;
-
-/*
-|--------------------------------------------------------------------------
-| PUBLIC ROUTES
-|--------------------------------------------------------------------------
-*/
+use Illuminate\Support\Facades\Route;
 
 Route::get('/hello', [HelloController::class, 'hello']);
 Route::get('/csrf-cookie', fn () => response()->json(['success' => true]));
@@ -57,6 +52,9 @@ Route::get('/public/quizzes', [QuizController::class, 'publicIndex']);
 Route::get('/public/quizzes/{id}', [QuizController::class, 'publicShow'])
     ->whereNumber('id');
 
+Route::get('/public/assessments', [AssessmentQuizController::class, 'studentIndex']);
+Route::get('/public/assessments/{assessment}', [AssessmentQuizController::class, 'studentShow'])
+    ->whereNumber('assessment');
 
 /*
 |--------------------------------------------------------------------------
@@ -71,7 +69,6 @@ Route::prefix('student')
         Route::post('/login', [StudentAuthController::class, 'login']);
     });
 
-
 /*
 |--------------------------------------------------------------------------
 | AUTHENTICATED STUDENT ROUTES
@@ -84,8 +81,15 @@ Route::middleware([
 ])->prefix('student')->group(function () {
     Route::get('/user', [StudentAuthController::class, 'user']);
     Route::post('/logout', [StudentAuthController::class, 'logout']);
+    // Standalone Assessment Quiz - student routes.
+    // Route::get('/assessments', [AssessmentQuizController::class, 'studentIndex']);
+    // Route::get('/assessments/{assessment}', [AssessmentQuizController::class, 'studentShow'])->whereNumber('assessment');
+    Route::post('/assessments/{assessment}/attempts', [AssessmentAttemptController::class, 'store'])->whereNumber('assessment');
+    Route::get('/assessment-attempts/{attempt}', [AssessmentAttemptController::class, 'show'])->whereNumber('attempt');
+    Route::put('/assessment-attempts/{attempt}/answer', [AssessmentAttemptController::class, 'saveAnswer'])->whereNumber('attempt');
+    Route::post('/assessment-attempts/{attempt}/submit', [AssessmentAttemptController::class, 'submit'])->whereNumber('attempt');
+    Route::get('/assessment-attempts/{attempt}/result', [AssessmentAttemptController::class, 'result'])->whereNumber('attempt');
 });
-
 
 /*
 |--------------------------------------------------------------------------
@@ -123,7 +127,6 @@ Route::middleware([
     );
 });
 
-
 /*
 |--------------------------------------------------------------------------
 | AUTHENTICATED ADMIN AND TEACHER ROUTES
@@ -134,11 +137,11 @@ Route::middleware([
     'auth:sanctum',
     'role:admin,teacher',
 ])->group(function () {
-
     Route::post('/logout', [AuthController::class, 'logout']);
-
     Route::get('/user', [AuthController::class, 'user']);
 
+    // Standalone Assessment Quiz - Admin and Teacher routes.
+    Route::apiResource('assessments', AssessmentQuizController::class);
 
     /*
     |--------------------------------------------------------------------------
@@ -147,9 +150,7 @@ Route::middleware([
     */
 
     Route::apiResource('batches', BatchController::class);
-
     Route::apiResource('courses', CourseController::class);
-
 
     /*
     |--------------------------------------------------------------------------
@@ -157,11 +158,7 @@ Route::middleware([
     |--------------------------------------------------------------------------
     */
 
-    Route::apiResource(
-        'courses.sections',
-        CourseSectionController::class
-    );
-
+    Route::apiResource('courses.sections', CourseSectionController::class);
 
     /*
     |--------------------------------------------------------------------------
@@ -178,7 +175,6 @@ Route::middleware([
         'destroy',
     ]);
 
-
     /*
     |--------------------------------------------------------------------------
     | SECURE ADMIN VIDEO PLAYBACK
@@ -190,7 +186,6 @@ Route::middleware([
         [CourseLessonController::class, 'video']
     )->name('admin.sections.lessons.video');
 
-
     /*
     |--------------------------------------------------------------------------
     | QUIZZES
@@ -198,7 +193,6 @@ Route::middleware([
     */
 
     Route::apiResource('quizzes', QuizController::class);
-
 
     /*
     |--------------------------------------------------------------------------
@@ -216,7 +210,6 @@ Route::middleware([
         [QuizResultController::class, 'show']
     );
 
-
     /*
     |--------------------------------------------------------------------------
     | MAIN ADMIN ONLY
@@ -224,12 +217,10 @@ Route::middleware([
     */
 
     Route::middleware('role:admin')->group(function () {
-
         // Global website content.
         Route::apiResource('products', ProductController::class);
 
         Route::apiResource('services', ServiceController::class);
-
 
         // Contact messages.
         Route::apiResource(
@@ -240,7 +231,6 @@ Route::middleware([
             'show',
             'destroy',
         ]);
-
 
         // Student management.
         Route::apiResource('students', StudentController::class)
@@ -256,10 +246,8 @@ Route::middleware([
             [StudentController::class, 'updateStatus']
         );
 
-
         // Teacher management.
         Route::prefix('admin-users')->group(function () {
-
             Route::get('/', [AdminUserController::class, 'index']);
 
             Route::post('/', [AdminUserController::class, 'store']);
