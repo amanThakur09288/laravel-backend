@@ -1,0 +1,559 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Batch;
+use App\Models\Course;
+use App\Models\CourseCertificate;
+use App\Models\CourseEnrollment;
+use App\Models\CourseLesson;
+use App\Models\LessonProgress;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class StudentLearningController extends Controller
+{
+    /**
+     * Enroll the logged-in student in a course or a specific batch.
+     * Payment is intentionally not required in this temporary version.
+     */
+    public function enroll(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'course_id' => ['required', 'integer', 'exists:courses,id'],
+            'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
+        ]);
+
+        $course = Course::whereKey($data['course_id'])
+            ->where('status', 'Active')
+            ->firstOrFail();
+
+        $batch = null;
+
+        if (!empty($data['batch_id'])) {
+            $batch = Batch::whereKey($data['batch_id'])
+                ->where('course_id', $course->id)
+                ->whereIn('status', [
+                    'Enrolling Open',
+                    'Filling Fast',
+                    'Few Seats Left',
+                ])
+                ->firstOrFail();
+        }
+
+        $enrollment = DB::transaction(function () use (
+            $request,
+            $course,
+            $batch
+        ) {
+            $existing = CourseEnrollment::where(
+                'user_id',
+                $request->user()->id
+            )
+                ->where('course_id', $course->id)
+                ->whereIn('status', ['active', 'completed'])
+                ->lockForUpdate()
+                ->first();
+
+            if ($existing) {
+                if ($batch && !$existing->batch_id) {
+                    $existing->update([
+                        'batch_id' => $batch->id,
+                    ]);
+                }
+
+                return $existing->load(['course', 'batch']);
+            }
+
+            return CourseEnrollment::create([
+                'user_id' => $request->user()->id,
+                'course_id' => $course->id,
+                'batch_id' => $batch?->id,
+                'status' => 'active',
+                'enrolled_at' => now(),
+            ])->load(['course', 'batch']);
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'You are enrolled successfully.',
+            'data' => $enrollment,
+        ], 201);
+    }
+
+    /**
+     * Return dashboard data belonging only to the authenticated student.
+     */
+    public function dashboard(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $enrollments = CourseEnrollment::with([
+            'course.sections.lessons' => fn ($query) => $query->where('status', 'published'),
+            'batch',
+            'progress',
+            'certificate.course',
+        ])
+            ->where('user_id', $user->id)
+            ->whereIn('status', ['active', 'completed'])
+            ->latest('enrolled_at')
+            ->get();
+
+        $courses = $enrollments->map(function ($enrollment) {
+            $lessons = $enrollment->course->sections->flatMap->lessons;
+
+            $progressByLesson = $enrollment->progress
+                ->keyBy('course_lesson_id');
+
+            $totalLessons = $lessons->count();
+
+            $completed = $lessons->filter(
+                fn ($lesson) => (bool) optional(
+                    $progressByLesson->get($lesson->id)
+                )->is_completed
+            )->count();
+
+            $duration = $lessons->sum(
+                fn ($lesson) => (int) ($lesson->duration_seconds ?? 0)
+            );
+
+            $watched = min(
+                $duration,
+                $enrollment->progress->sum('watched_seconds')
+            );
+
+            return [
+                'enrollment_id' => $enrollment->id,
+
+                'course' => [
+                    'id' => $enrollment->course->id,
+                    'course_name' => $enrollment->course->course_name,
+                    'slug' => $enrollment->course->slug,
+                ],
+
+                'batch' => $enrollment->batch ? [
+                    'id' => $enrollment->batch->id,
+                    'batch_name' => $enrollment->batch->batch_name,
+                    'start_date' => $enrollment->batch->start_date,
+                    'end_date' => $enrollment->batch->end_date,
+                    'status' => $enrollment->batch->status,
+                ] : null,
+
+                'status' => $enrollment->status,
+                'total_lessons' => $totalLessons,
+                'completed_lessons' => $completed,
+                'pending_lessons' => max(0, $totalLessons - $completed),
+
+                'progress_percent' => $totalLessons
+                    ? (int) round(($completed / $totalLessons) * 100)
+                    : 0,
+
+                'video_duration_seconds' => $duration,
+                'watched_seconds' => $watched,
+                'remaining_seconds' => max(0, $duration - $watched),
+
+                'pending_activities' => $lessons
+                    ->filter(
+                        fn ($lesson) => !optional(
+                            $progressByLesson->get($lesson->id)
+                        )->is_completed
+                    )
+                    ->map(fn ($lesson) => [
+                        'lesson_id' => $lesson->id,
+                        'title' => $lesson->title,
+                    ])
+                    ->values(),
+
+                'completed_lesson_ids' => $enrollment->progress
+                    ->where('is_completed', true)
+                    ->pluck('course_lesson_id')
+                    ->values(),
+
+                'completed_videos' => $completed,
+                'pending_videos' => max(0, $totalLessons - $completed),
+
+                'certificate' => $enrollment->certificate
+                    ? $this->certificateData($enrollment->certificate)
+                    : null,
+            ];
+        });
+
+        $courseIds = $enrollments->pluck('course_id')->unique();
+
+        // Existing Course Quiz history.
+        $quizAttempts = \App\Models\QuizAttempt::with(
+            'quiz:id,title,course_id,batch_id'
+        )
+            ->where('user_id', $user->id)
+            ->whereHas('quiz', function ($query) use ($courseIds, $enrollments) {
+                $query->whereIn('course_id', $courseIds)
+                    ->orWhereIn(
+                        'batch_id',
+                        $enrollments->pluck('batch_id')->filter()
+                    );
+            })
+            ->latest('submitted_at')
+            ->limit(30)
+            ->get()
+            ->map(fn ($attempt) => [
+                'id' => $attempt->id,
+                'title' => $attempt->quiz?->title,
+                'score' => (float) $attempt->score,
+                'status' => $attempt->status,
+                'submitted_at' => $attempt->submitted_at,
+                'correct_answers' => $attempt->correct_answers,
+                'wrong_answers' => $attempt->wrong_answers,
+                'unanswered' => $attempt->unanswered,
+
+                'passed' => $attempt->quiz
+                    && (float) $attempt->score >=
+                        (float) $attempt->quiz->passing_marks,
+
+                'mode' => 'Course Quiz',
+            ]);
+
+        // Existing Assessment Quiz history.
+        $assessmentAttempts = \App\Models\AssessmentAttempt::with(
+            'quiz:id,title,mode,passing_marks'
+        )
+            ->where('user_id', $user->id)
+            ->latest('submitted_at')
+            ->limit(30)
+            ->get()
+            ->map(fn ($attempt) => [
+                'id' => $attempt->id,
+                'title' => $attempt->quiz?->title,
+                'score' => (float) $attempt->score,
+                'status' => $attempt->status,
+                'submitted_at' => $attempt->submitted_at,
+                'correct_answers' => $attempt->correct_answers,
+                'wrong_answers' => $attempt->wrong_answers,
+                'unanswered' => $attempt->unanswered,
+
+                'passed' => $attempt->quiz
+                    && (float) $attempt->score >=
+                        (float) $attempt->quiz->passing_marks,
+
+                'mode' => $attempt->quiz?->mode === 'practice'
+                    ? 'Practice Mode'
+                    : 'Exam Mode',
+            ]);
+
+        $certificates = CourseCertificate::with([
+            'course:id,course_name',
+            'enrollment',
+        ])
+            ->where('user_id', $user->id)
+            ->where('status', 'issued')
+            ->latest('issue_date')
+            ->get()
+            ->map(fn ($certificate) => $this->certificateData($certificate)
+            );
+
+        return response()->json([
+            'success' => true,
+
+            'data' => [
+                'student' => [
+                    'name' => $user->name,
+                    'email' => $user->email,
+                ],
+
+                'summary' => [
+                    'courses_enrolled' => $enrollments->count(),
+
+                    'courses_completed' => $enrollments
+                        ->where('status', 'completed')
+                        ->count(),
+
+                    'courses_in_progress' => $enrollments
+                        ->where('status', 'active')
+                        ->count(),
+
+                    'video_hours_watched' => round(
+                        $enrollments->sum(
+                            fn ($enrollment) => $enrollment->progress->sum(
+                                'watched_seconds'
+                            )
+                        ) / 3600,
+                        1
+                    ),
+
+                    'certificates_earned' => $certificates->count(),
+                ],
+
+                'courses' => $courses,
+                'course_quiz_history' => $quizAttempts,
+                'assessment_quiz_history' => $assessmentAttempts,
+                'certificates' => $certificates,
+            ],
+        ]);
+    }
+
+    /**
+     * Save a small video-watch heartbeat for an enrolled student.
+     */
+    public function updateProgress(
+        Request $request,
+        CourseEnrollment $enrollment,
+        CourseLesson $lesson
+    ): JsonResponse {
+        abort_unless(
+            (int) $enrollment->user_id ===
+                (int) $request->user()->id,
+            404
+        );
+
+        abort_unless(
+            (int) $lesson->section()->value('course_id') ===
+                (int) $enrollment->course_id,
+            404
+        );
+
+        $data = $request->validate([
+            'watched_seconds' => [
+                'sometimes',
+                'integer',
+                'min:0',
+                'max:30',
+            ],
+            'completed' => [
+                'sometimes',
+                'boolean',
+            ],
+        ]);
+
+        $progress = LessonProgress::firstOrNew([
+            'enrollment_id' => $enrollment->id,
+            'course_lesson_id' => $lesson->id,
+        ]);
+
+        $duration = max(
+            0,
+            (int) $lesson->duration_seconds
+        );
+
+        // Client sends small heartbeat deltas.
+        $progress->watched_seconds = min(
+            $duration ?: PHP_INT_MAX,
+            $progress->watched_seconds +
+                (int) ($data['watched_seconds'] ?? 0)
+        );
+
+        $progress->progress_percent = $duration
+            ? min(
+                100,
+                (int) floor(
+                    $progress->watched_seconds / $duration * 100
+                )
+            )
+            : 0;
+
+        $progress->last_watched_at = now();
+
+        if (
+            ($data['completed'] ?? false)
+            || (
+                $duration > 0
+                && $progress->progress_percent >= 90
+            )
+        ) {
+            $progress->is_completed = true;
+            $progress->completed_at =
+                $progress->completed_at ?? now();
+
+            $progress->progress_percent = 100;
+        }
+
+        $progress->save();
+
+        $this->checkCompletion($enrollment);
+
+        return response()->json([
+            'success' => true,
+            'data' => $progress,
+        ]);
+    }
+
+    /**
+     * List certificates belonging to the authenticated student.
+     */
+    public function certificates(Request $request): JsonResponse
+    {
+        $items = CourseCertificate::with(
+            'course:id,course_name'
+        )
+            ->where('user_id', $request->user()->id)
+            ->where('status', 'issued')
+            ->latest('issue_date')
+            ->get()
+            ->map(fn ($certificate) => $this->certificateData($certificate)
+            );
+
+        return response()->json([
+            'success' => true,
+            'data' => $items,
+        ]);
+    }
+
+    /**
+     * Download a certificate. Only its owner can access it.
+     */
+    public function downloadCertificate(
+        Request $request,
+        CourseCertificate $certificate
+    ): StreamedResponse {
+        abort_unless(
+            (int) $certificate->user_id ===
+                (int) $request->user()->id
+            && $certificate->status === 'issued',
+            404
+        );
+
+        // $certificate->load(['user', 'course']);
+
+        // $html = view('certificates.student', [
+        //     'certificate' => $certificate,
+        //     'verificationUrl' => url(
+        //         '/api/public/certificates/'.
+        //         $certificate->verification_token
+        //     ),
+        // ])->render();
+
+        $certificate->load(['user', 'course']);
+
+        $frontendUrl = rtrim(
+            config('app.frontend_url', env('FRONTEND_URL', 'https://learningacademy.networx256.com')),
+            '/'
+        );
+
+        $html = view('certificates.student', [
+            'certificate' => $certificate,
+            'verificationUrl' => $frontendUrl.'/verify-certificate/'.$certificate->verification_token,
+        ])->render();
+
+        return response()->streamDownload(
+            fn () => print ($html),
+            'certificate-'.
+                $certificate->certificate_number.
+                '.html',
+            [
+                'Content-Type' => 'text/html; charset=UTF-8',
+            ]
+        );
+    }
+
+    /**
+     * Public certificate verification endpoint.
+     */
+    public function verifyCertificate(string $token): JsonResponse
+    {
+        $certificate = CourseCertificate::with([
+            'user:id,name',
+            'course:id,course_name',
+        ])
+            ->where('verification_token', $token)
+            ->firstOrFail();
+
+        return response()->json([
+            'success' => true,
+
+            'data' => [
+                'valid' => $certificate->status === 'issued',
+                'certificate_number' => $certificate->certificate_number,
+                'student_name' => $certificate->user->name,
+                'course_name' => $certificate->course->course_name,
+                'completion_date' => $certificate->completion_date,
+                'issue_date' => $certificate->issue_date,
+                'status' => $certificate->status,
+            ],
+        ]);
+    }
+
+    /**
+     * Mark an enrollment complete and issue its certificate
+     * when all published course lessons are completed.
+     */
+    private function checkCompletion(
+        CourseEnrollment $enrollment
+    ): void {
+        $lessons = CourseLesson::whereHas(
+            'section',
+            fn ($query) => $query->where('course_id', $enrollment->course_id)
+        )
+            ->where('status', 'published')
+            ->get(['id']);
+
+        if ($lessons->isEmpty()) {
+            return;
+        }
+
+        $completedCount = LessonProgress::where(
+            'enrollment_id',
+            $enrollment->id
+        )
+            ->where('is_completed', true)
+            ->whereIn('course_lesson_id', $lessons->pluck('id'))
+            ->count();
+
+        if ($completedCount < $lessons->count()) {
+            return;
+        }
+
+        $enrollment->update([
+            'status' => 'completed',
+            'completed_at' => $enrollment->completed_at ?? now(),
+        ]);
+
+        if (!$enrollment->certificate()->exists()) {
+            do {
+                $number = (string) random_int(
+                    1000000000,
+                    9999999999
+                );
+            } while (
+                CourseCertificate::where(
+                    'certificate_number',
+                    $number
+                )->exists()
+            );
+
+            CourseCertificate::create([
+                'enrollment_id' => $enrollment->id,
+                'user_id' => $enrollment->user_id,
+                'course_id' => $enrollment->course_id,
+                'certificate_number' => $number,
+                'verification_token' => Str::random(48),
+                'completion_date' => now()->toDateString(),
+                'issue_date' => now()->toDateString(),
+                'status' => 'issued',
+            ]);
+        }
+    }
+
+    /**
+     * Format certificate data for API responses.
+     */
+    private function certificateData(
+        CourseCertificate $certificate
+    ): array {
+        return [
+            'id' => $certificate->id,
+            'certificate_number' => $certificate->certificate_number,
+            'verification_token' => $certificate->verification_token,
+            'course_name' => $certificate->course?->course_name,
+            'completion_date' => $certificate->completion_date,
+            'issue_date' => $certificate->issue_date,
+            'status' => $certificate->status,
+            'download_url' => url(
+                '/api/student/certificates/'.
+                $certificate->id.
+                '/download'
+            ),
+        ];
+    }
+}

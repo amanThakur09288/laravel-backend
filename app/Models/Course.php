@@ -67,4 +67,14 @@ class Course extends Model
     {
         return $this->hasMany(Quiz::class);
     }
+
+    public function enrollments(): HasMany
+    {
+        return $this->hasMany(CourseEnrollment::class, 'course_id');
+    }
+
+    public function certificates(): HasMany
+    {
+        return $this->hasMany(CourseCertificate::class, 'course_id');
+    }
 }

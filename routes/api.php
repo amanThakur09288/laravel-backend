@@ -56,6 +56,8 @@ Route::get('/public/assessments', [AssessmentQuizController::class, 'studentInde
 Route::get('/public/assessments/{assessment}', [AssessmentQuizController::class, 'studentShow'])
     ->whereNumber('assessment');
 
+Route::get('/public/certificates/{token}', [StudentLearningController::class, 'verifyCertificate']);
+
 /*
 |--------------------------------------------------------------------------
 | STUDENT AUTHENTICATION
@@ -89,6 +91,18 @@ Route::middleware([
     Route::put('/assessment-attempts/{attempt}/answer', [AssessmentAttemptController::class, 'saveAnswer'])->whereNumber('attempt');
     Route::post('/assessment-attempts/{attempt}/submit', [AssessmentAttemptController::class, 'submit'])->whereNumber('attempt');
     Route::get('/assessment-attempts/{attempt}/result', [AssessmentAttemptController::class, 'result'])->whereNumber('attempt');
+
+    /*
+    |--------------------------------------------------------------------------
+    | STUDENT LEARNING DASHBOARD AND ENROLLMENT
+    |--------------------------------------------------------------------------
+    */
+
+    Route::post('/enrollments', [StudentLearningController::class, 'enroll']);
+    Route::get('/dashboard', [StudentLearningController::class, 'dashboard']);
+    Route::post('/enrollments/{enrollment}/lessons/{lesson}/progress', [StudentLearningController::class, 'updateProgress']);
+    Route::get('/certificates', [StudentLearningController::class, 'certificates']);
+    Route::get('/certificates/{certificate}/download', [StudentLearningController::class, 'downloadCertificate']);
 });
 
 /*
@@ -101,30 +115,11 @@ Route::middleware([
     'auth:sanctum',
     'role:user',
 ])->group(function () {
-    Route::post(
-        '/quizzes/{quiz}/attempts',
-        [QuizAttemptController::class, 'store']
-    );
-
-    Route::get(
-        '/attempts/{attempt}',
-        [QuizAttemptController::class, 'show']
-    );
-
-    Route::put(
-        '/attempts/{attempt}/answers',
-        [QuizAttemptController::class, 'saveAnswer']
-    );
-
-    Route::post(
-        '/attempts/{attempt}/submit',
-        [QuizAttemptController::class, 'submit']
-    );
-
-    Route::get(
-        '/attempts/{attempt}/result',
-        [QuizAttemptController::class, 'result']
-    );
+    Route::post('/quizzes/{quiz}/attempts', [QuizAttemptController::class, 'store']);
+    Route::get('/attempts/{attempt}', [QuizAttemptController::class, 'show']);
+    Route::put('/attempts/{attempt}/answers', [QuizAttemptController::class, 'saveAnswer']);
+    Route::post('/attempts/{attempt}/submit', [QuizAttemptController::class, 'submit']);
+    Route::get('/attempts/{attempt}/result', [QuizAttemptController::class, 'result']);
 });
 
 /*

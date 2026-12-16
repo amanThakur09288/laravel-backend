@@ -84,4 +84,9 @@ class Batch extends Model
     {
         return $this->belongsTo(Course::class);
     }
+
+    public function enrollments(): HasMany
+    {
+        return $this->hasMany(CourseEnrollment::class, 'batch_id');
+    }
 }
