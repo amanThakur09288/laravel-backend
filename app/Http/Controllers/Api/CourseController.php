@@ -88,8 +88,8 @@ class CourseController extends Controller
         $validated['faqs'] = $validated['faqs'] ?? [];
 
         if (
-            isset($validated['course_name']) &&
-            $validated['course_name'] !== $course->course_name
+            isset($validated['course_name'])
+            && $validated['course_name'] !== $course->course_name
         ) {
             $validated['slug'] = $this->generateUniqueSlug(
                 $validated['course_name'],
@@ -135,8 +135,7 @@ class CourseController extends Controller
                 'course_features',
             ])
             ->withCount([
-                'batches as upcoming_batches_count' => fn ($query) =>
-                    $query->whereDate('end_date', '>=', now()),
+                'batches as upcoming_batches_count' => fn ($query) => $query->whereDate('end_date', '>=', now()),
             ])
             ->latest()
             ->get();
@@ -168,8 +167,7 @@ class CourseController extends Controller
                 'faqs',
             ])
             ->with([
-                'batches' => fn ($query) =>
-                    $query
+                'batches' => fn ($query) => $query
                         ->whereDate('end_date', '>=', now())
                         ->orderBy('start_date')
                         ->select([
@@ -193,12 +191,10 @@ class CourseController extends Controller
                             'offer_text',
                         ]),
 
-                'sections' => fn ($query) =>
-                    $query
+                'sections' => fn ($query) => $query
                         ->where('status', 'published')
                         ->with([
-                            'lessons' => fn ($lessonQuery) =>
-                                $lessonQuery
+                            'lessons' => fn ($lessonQuery) => $lessonQuery
                                     ->where('status', 'published')
                                     ->select([
                                         'id',
@@ -267,23 +263,63 @@ class CourseController extends Controller
          * Private videos require authentication.
          * Enrollment checks can be added when enrollment is implemented.
          */
-        if (!$lesson->is_preview) {
-            $viewer = request()->user();
+        // if (!$lesson->is_preview) {
+        //     $viewer = request()->user();
 
+        //     if (!$viewer) {
+        //         return response()->json([
+        //             'success' => false,
+        //             'message' => 'Authentication required to watch this video.',
+        //         ], 401);
+        //     }
+
+        //     abort_unless($viewer->is_active, 403);
+
+        //     // A Teacher cannot use the public playback URL to access
+        //     // another Teacher's private course videos.
+        //     if ($viewer->isTeacher()) {
+        //         $this->authorizeCourseAccess($course, $viewer);
+        //     } elseif (!$viewer->isAdmin() && !$viewer->isStudent()) {
+        //         abort(403);
+        //     }
+        // }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Video access rules
+        |--------------------------------------------------------------------------
+        | 1. Preview lessons are public.
+        | 2. Private lessons require an active student enrollment.
+        | 3. Admins and the course-owning teacher retain their access.
+        */
+
+        $viewer = request()->user();
+
+        if ($lesson->is_preview) {
+            // Preview videos are publicly accessible.
+        } else {
             if (!$viewer) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Authentication required to watch this video.',
+                    'message' => 'Please log in to watch this lesson.',
                 ], 401);
             }
 
             abort_unless($viewer->is_active, 403);
 
-            // A Teacher cannot use the public playback URL to access
-            // another Teacher's private course videos.
-            if ($viewer->isTeacher()) {
+            if ($viewer->isAdmin()) {
+                // Admin access.
+            } elseif ($viewer->isTeacher()) {
                 $this->authorizeCourseAccess($course, $viewer);
-            } elseif (!$viewer->isAdmin() && !$viewer->isStudent()) {
+            } elseif ($viewer->isStudent()) {
+                $isEnrolled = \Illuminate\Support\Facades\DB::table('course_enrollments')
+                    ->where('user_id', $viewer->id)
+                    ->where('course_id', $course->id)
+                    ->whereIn('status', ['active', 'completed'])
+                    ->exists();
+
+                abort_unless($isEnrolled, 403, 'You are not enrolled in this course.');
+            } else {
                 abort(403);
             }
         }
@@ -320,8 +356,7 @@ class CourseController extends Controller
     {
         return Course::query()->when(
             !$user->isAdmin(),
-            fn (Builder $query) =>
-                $query->where('owner_id', $user->id)
+            fn (Builder $query) => $query->where('owner_id', $user->id)
         );
     }
 
@@ -330,8 +365,8 @@ class CourseController extends Controller
         User $user
     ): void {
         abort_unless(
-            $user->isAdmin() ||
-            (int) $course->owner_id === (int) $user->id,
+            $user->isAdmin()
+            || (int) $course->owner_id === (int) $user->id,
             404
         );
     }
@@ -353,13 +388,12 @@ class CourseController extends Controller
             Course::where('slug', $slug)
                 ->when(
                     $ignoreId !== null,
-                    fn ($query) =>
-                        $query->where('id', '!=', $ignoreId)
+                    fn ($query) => $query->where('id', '!=', $ignoreId)
                 )
                 ->exists()
         ) {
-            $slug = $baseSlug . '-' . $counter;
-            $counter++;
+            $slug = $baseSlug.'-'.$counter;
+            ++$counter;
         }
 
         return $slug;

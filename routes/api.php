@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\QuizResultController;
 use App\Http\Controllers\Api\ServiceController;
 use App\Http\Controllers\Api\StudentAuthController;
 use App\Http\Controllers\Api\StudentController;
+use App\Http\Controllers\Api\StudentLearningController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/hello', [HelloController::class, 'hello']);
