@@ -93,7 +93,10 @@ class StudentLearningController extends Controller
         $user = $request->user();
 
         $enrollments = CourseEnrollment::with([
-            'course.sections.lessons' => fn ($query) => $query->where('status', 'published'),
+            'course.sections.lessons' => fn ($query) => $query->where(
+                'status',
+                'published'
+            ),
             'batch',
             'progress',
             'certificate.course',
@@ -173,6 +176,17 @@ class StudentLearningController extends Controller
                     ->pluck('course_lesson_id')
                     ->values(),
 
+                // Per-lesson progress, including the saved video position.
+                'lesson_progress' => $enrollment->progress
+                    ->map(fn ($progress) => [
+                        'lesson_id' => (int) $progress->course_lesson_id,
+                        'watched_seconds' => (int) $progress->watched_seconds,
+                        'last_position_seconds' => (int) $progress->last_position_seconds,
+                        'progress_percent' => (int) $progress->progress_percent,
+                        'is_completed' => (bool) $progress->is_completed,
+                    ])
+                    ->values(),
+
                 'completed_videos' => $completed,
                 'pending_videos' => max(0, $totalLessons - $completed),
 
@@ -189,7 +203,10 @@ class StudentLearningController extends Controller
             'quiz:id,title,course_id,batch_id'
         )
             ->where('user_id', $user->id)
-            ->whereHas('quiz', function ($query) use ($courseIds, $enrollments) {
+            ->whereHas('quiz', function ($query) use (
+                $courseIds,
+                $enrollments
+            ) {
                 $query->whereIn('course_id', $courseIds)
                     ->orWhereIn(
                         'batch_id',
@@ -251,8 +268,7 @@ class StudentLearningController extends Controller
             ->where('status', 'issued')
             ->latest('issue_date')
             ->get()
-            ->map(fn ($certificate) => $this->certificateData($certificate)
-            );
+            ->map(fn ($certificate) => $this->certificateData($certificate));
 
         return response()->json([
             'success' => true,
@@ -295,7 +311,7 @@ class StudentLearningController extends Controller
     }
 
     /**
-     * Save a small video-watch heartbeat for an enrolled student.
+     * Save video watch progress and playback position.
      */
     public function updateProgress(
         Request $request,
@@ -303,9 +319,13 @@ class StudentLearningController extends Controller
         CourseLesson $lesson
     ): JsonResponse {
         abort_unless(
-            (int) $enrollment->user_id ===
-                (int) $request->user()->id,
+            (int) $enrollment->user_id === (int) $request->user()->id,
             404
+        );
+
+        abort_unless(
+            in_array($enrollment->status, ['active', 'completed'], true),
+            403
         );
 
         abort_unless(
@@ -314,6 +334,8 @@ class StudentLearningController extends Controller
             404
         );
 
+        abort_unless($lesson->status === 'published', 404);
+
         $data = $request->validate([
             'watched_seconds' => [
                 'sometimes',
@@ -321,34 +343,41 @@ class StudentLearningController extends Controller
                 'min:0',
                 'max:30',
             ],
-            'completed' => [
-                'sometimes',
-                'boolean',
+            'position_seconds' => [
+                'required',
+                'integer',
+                'min:0',
             ],
         ]);
+
+        $duration = max(0, (int) $lesson->duration_seconds);
+        $position = (int) $data['position_seconds'];
+
+        if ($duration > 0) {
+            $position = min($position, $duration);
+        }
 
         $progress = LessonProgress::firstOrNew([
             'enrollment_id' => $enrollment->id,
             'course_lesson_id' => $lesson->id,
         ]);
 
-        $duration = max(
-            0,
-            (int) $lesson->duration_seconds
-        );
+        $watchedDelta = (int) ($data['watched_seconds'] ?? 0);
 
-        // Client sends small heartbeat deltas.
-        $progress->watched_seconds = min(
-            $duration ?: PHP_INT_MAX,
-            $progress->watched_seconds +
-                (int) ($data['watched_seconds'] ?? 0)
-        );
+        $progress->watched_seconds = $duration > 0
+            ? min(
+                $duration,
+                (int) $progress->watched_seconds + $watchedDelta
+            )
+            : (int) $progress->watched_seconds + $watchedDelta;
 
-        $progress->progress_percent = $duration
+        $progress->last_position_seconds = $position;
+
+        $progress->progress_percent = $duration > 0
             ? min(
                 100,
                 (int) floor(
-                    $progress->watched_seconds / $duration * 100
+                    ($progress->watched_seconds / $duration) * 100
                 )
             )
             : 0;
@@ -356,16 +385,11 @@ class StudentLearningController extends Controller
         $progress->last_watched_at = now();
 
         if (
-            ($data['completed'] ?? false)
-            || (
-                $duration > 0
-                && $progress->progress_percent >= 90
-            )
+            $duration > 0
+            && $progress->watched_seconds >= ceil($duration * 0.90)
         ) {
             $progress->is_completed = true;
-            $progress->completed_at =
-                $progress->completed_at ?? now();
-
+            $progress->completed_at = $progress->completed_at ?? now();
             $progress->progress_percent = 100;
         }
 
@@ -375,7 +399,13 @@ class StudentLearningController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $progress,
+            'data' => [
+                'lesson_id' => $lesson->id,
+                'watched_seconds' => $progress->watched_seconds,
+                'last_position_seconds' => $progress->last_position_seconds,
+                'progress_percent' => $progress->progress_percent,
+                'is_completed' => $progress->is_completed,
+            ],
         ]);
     }
 
@@ -391,8 +421,7 @@ class StudentLearningController extends Controller
             ->where('status', 'issued')
             ->latest('issue_date')
             ->get()
-            ->map(fn ($certificate) => $this->certificateData($certificate)
-            );
+            ->map(fn ($certificate) => $this->certificateData($certificate));
 
         return response()->json([
             'success' => true,
@@ -414,26 +443,24 @@ class StudentLearningController extends Controller
             404
         );
 
-        // $certificate->load(['user', 'course']);
-
-        // $html = view('certificates.student', [
-        //     'certificate' => $certificate,
-        //     'verificationUrl' => url(
-        //         '/api/public/certificates/'.
-        //         $certificate->verification_token
-        //     ),
-        // ])->render();
-
         $certificate->load(['user', 'course']);
 
         $frontendUrl = rtrim(
-            config('app.frontend_url', env('FRONTEND_URL', 'https://learningacademy.networx256.com')),
+            config(
+                'app.frontend_url',
+                env(
+                    'FRONTEND_URL',
+                    'https://learningacademy.networx256.com'
+                )
+            ),
             '/'
         );
 
         $html = view('certificates.student', [
             'certificate' => $certificate,
-            'verificationUrl' => $frontendUrl.'/verify-certificate/'.$certificate->verification_token,
+            'verificationUrl' => $frontendUrl.
+                '/verify-certificate/'.
+                $certificate->verification_token,
         ])->render();
 
         return response()->streamDownload(
@@ -483,7 +510,10 @@ class StudentLearningController extends Controller
     ): void {
         $lessons = CourseLesson::whereHas(
             'section',
-            fn ($query) => $query->where('course_id', $enrollment->course_id)
+            fn ($query) => $query->where(
+                'course_id',
+                $enrollment->course_id
+            )
         )
             ->where('status', 'published')
             ->get(['id']);

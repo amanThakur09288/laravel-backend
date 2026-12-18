@@ -34,6 +34,7 @@ return new class extends Migration {
                 ->constrained('course_lessons')
                 ->cascadeOnDelete();
             $table->unsignedInteger('watched_seconds')->default(0);
+            $table->unsignedInteger('last_position_seconds')->default(0);
             $table->unsignedTinyInteger('progress_percent')->default(0);
             $table->boolean('is_completed')->default(false);
             $table->timestamp('last_watched_at')->nullable();

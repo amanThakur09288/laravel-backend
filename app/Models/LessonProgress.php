@@ -11,6 +11,7 @@ class LessonProgress extends Model
         'enrollment_id',
         'course_lesson_id',
         'watched_seconds',
+        'last_position_seconds',
         'progress_percent',
         'is_completed',
         'last_watched_at',
@@ -20,6 +21,9 @@ class LessonProgress extends Model
     protected function casts(): array
     {
         return [
+            'watched_seconds' => 'integer',
+            'last_position_seconds' => 'integer',
+            'progress_percent' => 'integer',
             'is_completed' => 'boolean',
             'last_watched_at' => 'datetime',
             'completed_at' => 'datetime',
