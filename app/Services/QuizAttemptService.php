@@ -66,8 +66,8 @@ class QuizAttemptService
 
             if ($activeAttempt) {
                 if (
-                    $activeAttempt->expires_at &&
-                    now()->greaterThanOrEqualTo(
+                    $activeAttempt->expires_at
+                    && now()->greaterThanOrEqualTo(
                         $activeAttempt->expires_at
                     )
                 ) {
@@ -175,9 +175,9 @@ class QuizAttemptService
             */
 
             if (
-                $attempt->status === 'in_progress' &&
-                $attempt->expires_at &&
-                now()->greaterThanOrEqualTo(
+                $attempt->status === 'in_progress'
+                && $attempt->expires_at
+                && now()->greaterThanOrEqualTo(
                     $attempt->expires_at
                 )
             ) {
@@ -245,8 +245,8 @@ class QuizAttemptService
             */
 
             if (
-                $attempt->expires_at &&
-                now()->greaterThanOrEqualTo(
+                $attempt->expires_at
+                && now()->greaterThanOrEqualTo(
                     $attempt->expires_at
                 )
             ) {
@@ -344,8 +344,8 @@ class QuizAttemptService
             */
 
             if (
-                $question->type === 'single_select' &&
-                count($selectedOptionIds) > 1
+                $question->type === 'single_select'
+                && count($selectedOptionIds) > 1
             ) {
                 $this->fail(
                     'Only one option can be selected for this question.',
@@ -370,15 +370,13 @@ class QuizAttemptService
                     'quiz_question_id' => $question->id,
                 ],
                 [
-                    'selected_option_ids' =>
-                        $selectedOptionIds,
+                    'selected_option_ids' => $selectedOptionIds,
 
                     'is_correct' => null,
 
                     'marks_awarded' => 0,
 
-                    'answered_at' =>
-                        count($selectedOptionIds) > 0
+                    'answered_at' => count($selectedOptionIds) > 0
                             ? now()
                             : null,
                 ]
@@ -387,17 +385,13 @@ class QuizAttemptService
             return [
                 'id' => $answer->id,
 
-                'attempt_id' =>
-                    $answer->attempt_id,
+                'attempt_id' => $answer->attempt_id,
 
-                'quiz_question_id' =>
-                    $answer->quiz_question_id,
+                'quiz_question_id' => $answer->quiz_question_id,
 
-                'selected_option_ids' =>
-                    $selectedOptionIds,
+                'selected_option_ids' => $selectedOptionIds,
 
-                'saved_at' =>
-                    $answer->updated_at,
+                'saved_at' => $answer->updated_at,
             ];
         }, 3);
     }
@@ -431,8 +425,8 @@ class QuizAttemptService
             */
 
             if (
-                $attempt->status === 'submitted' ||
-                $attempt->status === 'expired'
+                $attempt->status === 'submitted'
+                || $attempt->status === 'expired'
             ) {
                 return $this->buildSubmittedResponse(
                     $attempt
@@ -446,8 +440,8 @@ class QuizAttemptService
             */
 
             if (
-                $attempt->expires_at &&
-                now()->greaterThanOrEqualTo(
+                $attempt->expires_at
+                && now()->greaterThanOrEqualTo(
                     $attempt->expires_at
                 )
             ) {
@@ -507,9 +501,9 @@ class QuizAttemptService
             */
 
             if (
-                $attempt->status === 'in_progress' &&
-                $attempt->expires_at &&
-                now()->greaterThanOrEqualTo(
+                $attempt->status === 'in_progress'
+                && $attempt->expires_at
+                && now()->greaterThanOrEqualTo(
                     $attempt->expires_at
                 )
             ) {
@@ -579,31 +573,24 @@ class QuizAttemptService
                 $item = [
                     'id' => $question->id,
 
-                    'question_text' =>
-                        $question->question_text,
+                    'question_text' => $question->question_text,
 
-                    'question_image' =>
-                       $question->question_image,
-                       
-                    'type' =>
-                        $question->type,
+                    'question_image' => $question->question_image,
 
-                    'marks' =>
-                        (int) $question->marks,
+                    'type' => $question->type,
 
-                    'selected_option_ids' =>
-                        $selectedOptionIds,
+                    'marks' => (int) $question->marks,
 
-                    'is_correct' =>
-                        $answer?->is_correct,
+                    'selected_option_ids' => $selectedOptionIds,
 
-                    'marks_awarded' =>
-                        round(
-                            (float) (
-                                $answer?->marks_awarded ?? 0
-                            ),
-                            2
+                    'is_correct' => $answer?->is_correct,
+
+                    'marks_awarded' => round(
+                        (float) (
+                            $answer?->marks_awarded ?? 0
                         ),
+                        2
+                    ),
                 ];
 
                 /*
@@ -620,8 +607,7 @@ class QuizAttemptService
                         $question
                             ->options
                             ->filter(
-                                fn ($option) =>
-                                    $option->is_correct
+                                fn ($option) => $option->is_correct
                             )
                             ->pluck('id')
                             ->map(
@@ -649,44 +635,31 @@ class QuizAttemptService
             return [
                 'id' => $attempt->id,
 
-                'quiz_id' =>
-                    $attempt->quiz_id,
+                'quiz_id' => $attempt->quiz_id,
 
-                'quiz_title' =>
-                    $quiz->title,
+                'quiz_title' => $quiz->title,
 
-                'status' =>
-                    $attempt->status,
+                'status' => $attempt->status,
 
-                'score' =>
-                    $score,
+                'score' => $score,
 
-                'total_marks' =>
-                    (int) $quiz->total_marks,
+                'total_marks' => (int) $quiz->total_marks,
 
-                'passing_marks' =>
-                    $passingMarks,
+                'passing_marks' => $passingMarks,
 
-                'passed' =>
-                    $score >= $passingMarks,
+                'passed' => $score >= $passingMarks,
 
-                'correct_answers' =>
-                    (int) $attempt->correct_answers,
+                'correct_answers' => (int) $attempt->correct_answers,
 
-                'wrong_answers' =>
-                    (int) $attempt->wrong_answers,
+                'wrong_answers' => (int) $attempt->wrong_answers,
 
-                'unanswered' =>
-                    (int) $attempt->unanswered,
+                'unanswered' => (int) $attempt->unanswered,
 
-                'started_at' =>
-                    $attempt->started_at,
+                'started_at' => $attempt->started_at,
 
-                'submitted_at' =>
-                    $attempt->submitted_at,
+                'submitted_at' => $attempt->submitted_at,
 
-                'questions' =>
-                    $questionResults,
+                'questions' => $questionResults,
             ];
         }, 3);
     }
@@ -734,8 +707,7 @@ class QuizAttemptService
                 $question
                     ->options
                     ->filter(
-                        fn ($option) =>
-                            $option->is_correct
+                        fn ($option) => $option->is_correct
                     )
                     ->pluck('id')
                     ->map(
@@ -756,7 +728,7 @@ class QuizAttemptService
 
                 $marksAwarded = 0;
 
-                $unanswered++;
+                ++$unanswered;
             } else {
                 /*
                 |--------------------------------------------------------------------------
@@ -786,11 +758,11 @@ class QuizAttemptService
 
                     $score += $marksAwarded;
 
-                    $correctAnswers++;
+                    ++$correctAnswers;
                 } else {
                     $marksAwarded = 0;
 
-                    $wrongAnswers++;
+                    ++$wrongAnswers;
                 }
             }
 
@@ -805,24 +777,18 @@ class QuizAttemptService
 
             QuizAnswer::updateOrCreate(
                 [
-                    'attempt_id' =>
-                        $attempt->id,
+                    'attempt_id' => $attempt->id,
 
-                    'quiz_question_id' =>
-                        $question->id,
+                    'quiz_question_id' => $question->id,
                 ],
                 [
-                    'selected_option_ids' =>
-                        $selectedOptionIds,
+                    'selected_option_ids' => $selectedOptionIds,
 
-                    'is_correct' =>
-                        $isCorrect,
+                    'is_correct' => $isCorrect,
 
-                    'marks_awarded' =>
-                        $marksAwarded,
+                    'marks_awarded' => $marksAwarded,
 
-                    'answered_at' =>
-                        $answer?->answered_at,
+                    'answered_at' => $answer?->answered_at,
                 ]
             );
         }
@@ -832,17 +798,13 @@ class QuizAttemptService
 
             'score' => $score,
 
-            'correct_answers' =>
-                $correctAnswers,
+            'correct_answers' => $correctAnswers,
 
-            'wrong_answers' =>
-                $wrongAnswers,
+            'wrong_answers' => $wrongAnswers,
 
-            'unanswered' =>
-                $unanswered,
+            'unanswered' => $unanswered,
 
-            'submitted_at' =>
-                now(),
+            'submitted_at' => now(),
         ]);
     }
 
@@ -893,35 +855,28 @@ class QuizAttemptService
             if ($quiz->shuffle_options) {
                 $options = $options
                     ->sortBy(
-                        fn ($option) =>
-                            hash(
-                                'sha256',
-                                $attempt->id .
-                                '|option|' .
-                                $option->id
-                            )
+                        fn ($option) => hash(
+                            'sha256',
+                            $attempt->id.
+                            '|option|'.
+                            $option->id
+                        )
                     )
                     ->values();
             }
 
             $questionData[] = [
-                'id' =>
-                    $question->id,
+                'id' => $question->id,
 
-                'question_text' =>
-                    $question->question_text,
+                'question_text' => $question->question_text,
 
-                     'question_image' =>
-                         $question->question_image,
+                'question_image' => $question->question_image,
 
-                'type' =>
-                    $question->type,
+                'type' => $question->type,
 
-                'marks' =>
-                    (int) $question->marks,
+                'marks' => (int) $question->marks,
 
-                'sort_order' =>
-                    (int) $question->sort_order,
+                'sort_order' => (int) $question->sort_order,
 
                 /*
                 |--------------------------------------------------------------------------
@@ -932,24 +887,19 @@ class QuizAttemptService
                 |
                 */
 
-                'options' =>
-                    $options->map(
-                        fn ($option) => [
-                            'id' =>
-                                $option->id,
+                'options' => $options->map(
+                    fn ($option) => [
+                        'id' => $option->id,
 
-                            'option_text' =>
-                                $option->option_text,
+                        'option_text' => $option->option_text,
 
-                            'sort_order' =>
-                                (int) $option->sort_order,
-                        ]
-                    )->values()->all(),
+                        'sort_order' => (int) $option->sort_order,
+                    ]
+                )->values()->all(),
 
-                'selected_option_ids' =>
-                    $this->normalizeIds(
-                        $answer?->selected_option_ids ?? []
-                    ),
+                'selected_option_ids' => $this->normalizeIds(
+                    $answer?->selected_option_ids ?? []
+                ),
             ];
         }
 
@@ -965,49 +915,35 @@ class QuizAttemptService
         }
 
         return [
-            'id' =>
-                $attempt->id,
+            'id' => $attempt->id,
 
-            'quiz_id' =>
-                $attempt->quiz_id,
+            'quiz_id' => $attempt->quiz_id,
 
-            'status' =>
-                $attempt->status,
+            'status' => $attempt->status,
 
-            'started_at' =>
-                $attempt->started_at,
+            'started_at' => $attempt->started_at,
 
-            'expires_at' =>
-                $attempt->expires_at,
+            'expires_at' => $attempt->expires_at,
 
-            'remaining_seconds' =>
-                $remainingSeconds,
+            'remaining_seconds' => $remainingSeconds,
 
             'quiz' => [
-                'id' =>
-                    $quiz->id,
+                'id' => $quiz->id,
 
-                'title' =>
-                    $quiz->title,
+                'title' => $quiz->title,
 
-                'duration_minutes' =>
-                    (int) $quiz->duration_minutes,
+                'duration_minutes' => (int) $quiz->duration_minutes,
 
-                'total_marks' =>
-                    (int) $quiz->total_marks,
+                'total_marks' => (int) $quiz->total_marks,
 
-                'passing_marks' =>
-                    (int) $quiz->passing_marks,
+                'passing_marks' => (int) $quiz->passing_marks,
 
-                'auto_submit' =>
-                    (bool) $quiz->auto_submit,
+                'auto_submit' => (bool) $quiz->auto_submit,
 
-                'show_result' =>
-                    (bool) $quiz->show_result,
+                'show_result' => (bool) $quiz->show_result,
             ],
 
-            'questions' =>
-                $questionData,
+            'questions' => $questionData,
         ];
     }
 
@@ -1023,48 +959,37 @@ class QuizAttemptService
         $attempt->load('quiz');
 
         return [
-            'id' =>
-                $attempt->id,
+            'id' => $attempt->id,
 
-            'quiz_id' =>
-                $attempt->quiz_id,
+            'quiz_id' => $attempt->quiz_id,
 
-            'status' =>
-                $attempt->status,
+            'status' => $attempt->status,
 
-            'score' =>
-                round(
-                    (float) $attempt->score,
-                    2
-                ),
+            'score' => round(
+                (float) $attempt->score,
+                2
+            ),
 
-            'total_marks' =>
-                (int) $attempt
+            'total_marks' => (int) $attempt
                     ->quiz
                     ->total_marks,
 
-            'passing_marks' =>
+            'passing_marks' => (int) $attempt
+                    ->quiz
+                    ->passing_marks,
+
+            'passed' => (float) $attempt->score >=
                 (int) $attempt
                     ->quiz
                     ->passing_marks,
 
-            'passed' =>
-                (float) $attempt->score >=
-                (int) $attempt
-                    ->quiz
-                    ->passing_marks,
+            'correct_answers' => (int) $attempt->correct_answers,
 
-            'correct_answers' =>
-                (int) $attempt->correct_answers,
+            'wrong_answers' => (int) $attempt->wrong_answers,
 
-            'wrong_answers' =>
-                (int) $attempt->wrong_answers,
+            'unanswered' => (int) $attempt->unanswered,
 
-            'unanswered' =>
-                (int) $attempt->unanswered,
-
-            'submitted_at' =>
-                $attempt->submitted_at,
+            'submitted_at' => $attempt->submitted_at,
         ];
     }
 
@@ -1086,13 +1011,12 @@ class QuizAttemptService
 
         return $questions
             ->sortBy(
-                fn ($question) =>
-                    hash(
-                        'sha256',
-                        $attempt->id .
-                        '|question|' .
-                        $question->id
-                    )
+                fn ($question) => hash(
+                    'sha256',
+                    $attempt->id.
+                    '|question|'.
+                    $question->id
+                )
             )
             ->values();
     }
@@ -1146,9 +1070,6 @@ class QuizAttemptService
         string $message,
         int $status
     ): never {
-        throw new HttpException(
-            $status,
-            $message
-        );
+        throw new HttpException($status, $message);
     }
 }

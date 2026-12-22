@@ -34,6 +34,13 @@ class StoreAssessmentQuizRequest extends FormRequest
                 'max:100',
             ],
 
+            'total_marks' => [
+                'required',
+                'integer',
+                'min:1',
+                'max:200000',
+            ],
+
             'passing_marks' => [
                 'sometimes',
                 'integer',
@@ -44,7 +51,12 @@ class StoreAssessmentQuizRequest extends FormRequest
             'shuffle_options' => ['sometimes', 'boolean'],
             'status' => ['sometimes', 'in:draft,published,closed'],
 
-            'questions' => ['required', 'array', 'min:1', 'max:200'],
+            'questions' => [
+                'required',
+                'array',
+                'min:1',
+                'max:200',
+            ],
 
             'questions.*.question_text' => [
                 'required',
@@ -54,7 +66,7 @@ class StoreAssessmentQuizRequest extends FormRequest
 
             'questions.*.type' => [
                 'required',
-                'in:single_select,multi_select,true_false',
+                'in:single_select,multi_select,true_false,image_select',
             ],
 
             'questions.*.marks' => [
@@ -62,6 +74,25 @@ class StoreAssessmentQuizRequest extends FormRequest
                 'integer',
                 'min:1',
                 'max:1000',
+            ],
+
+            'questions.*.difficulty_level' => [
+                'required',
+                'in:Easy,Medium,High,Challenge',
+            ],
+
+            'questions.*.difficulty_score' => [
+                'required',
+                'integer',
+                'min:1',
+                'max:10',
+            ],
+
+            'questions.*.image' => [
+                'nullable',
+                'image',
+                'mimes:jpg,jpeg,png,webp',
+                'max:5120',
             ],
 
             'questions.*.explanation' => [
@@ -93,10 +124,45 @@ class StoreAssessmentQuizRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator): void {
-            $totalMarks = 0;
+            $questions = $this->input('questions', []);
 
-            foreach ($this->input('questions', []) as $index => $question) {
-                $totalMarks += (int) ($question['marks'] ?? 0);
+            $totalQuestionMarks = 0;
+
+            $difficultyRanges = [
+                'Easy' => [1, 2],
+                'Medium' => [3, 5],
+                'High' => [6, 8],
+                'Challenge' => [9, 10],
+            ];
+
+            foreach ($questions as $index => $question) {
+                $totalQuestionMarks += (int) ($question['marks'] ?? 0);
+
+                $level = $question['difficulty_level'] ?? null;
+                $score = (int) ($question['difficulty_score'] ?? 0);
+
+                if (
+                    isset($difficultyRanges[$level])
+                    && (
+                        $score < $difficultyRanges[$level][0]
+                        || $score > $difficultyRanges[$level][1]
+                    )
+                ) {
+                    $validator->errors()->add(
+                        "questions.$index.difficulty_score",
+                        "The difficulty score does not match the selected $level level."
+                    );
+                }
+
+                if (
+                    ($question['type'] ?? null) === 'image_select'
+                    && !$this->hasFile("questions.$index.image")
+                ) {
+                    $validator->errors()->add(
+                        "questions.$index.image",
+                        'An image is required for an image-based question.'
+                    );
+                }
 
                 $options = collect($question['options'] ?? []);
 
@@ -109,7 +175,10 @@ class StoreAssessmentQuizRequest extends FormRequest
 
                 $type = $question['type'] ?? null;
 
-                if ($type === 'single_select' && $correctCount !== 1) {
+                if (
+                    in_array($type, ['single_select', 'image_select'], true)
+                    && $correctCount !== 1
+                ) {
                     $validator->errors()->add(
                         "questions.$index.options",
                         'Single-choice questions require exactly one correct option.'
@@ -156,7 +225,19 @@ class StoreAssessmentQuizRequest extends FormRequest
                 }
             }
 
-            if ((int) $this->input('passing_marks', 0) > $totalMarks) {
+            $assessmentTotal = (int) $this->input('total_marks', 0);
+
+            if ($totalQuestionMarks !== $assessmentTotal) {
+                $validator->errors()->add(
+                    'total_marks',
+                    "Total marks ($assessmentTotal) must equal the sum of question marks ($totalQuestionMarks)."
+                );
+            }
+
+            if (
+                (int) $this->input('passing_marks', 0)
+                > $assessmentTotal
+            ) {
                 $validator->errors()->add(
                     'passing_marks',
                     'Passing marks cannot exceed the total marks.'

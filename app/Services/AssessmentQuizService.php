@@ -8,6 +8,7 @@ use App\Models\AssessmentQuiz;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -31,12 +32,6 @@ class AssessmentQuizService
         User $creator
     ): AssessmentQuiz {
         return DB::transaction(function () use ($data, $creator) {
-            $questions = $data['questions'];
-
-            $total = collect($questions)->sum(
-                fn ($question) => (int) $question['marks']
-            );
-
             $quiz = AssessmentQuiz::create([
                 'created_by' => $creator->id,
                 'title' => trim($data['title']),
@@ -45,14 +40,14 @@ class AssessmentQuizService
                 'mode' => $data['mode'],
                 'duration_minutes' => $data['duration_minutes'] ?? null,
                 'attempts_allowed' => $data['attempts_allowed'] ?? 1,
-                'total_marks' => $total,
+                'total_marks' => $data['total_marks'],
                 'passing_marks' => $data['passing_marks'] ?? 0,
                 'shuffle_questions' => $data['shuffle_questions'] ?? false,
                 'shuffle_options' => $data['shuffle_options'] ?? false,
                 'status' => $data['status'] ?? 'draft',
             ]);
 
-            $this->replaceQuestions($quiz, $questions);
+            $this->replaceQuestions($quiz, $data['questions']);
 
             return $quiz->load('questions.options');
         }, 3);
@@ -62,7 +57,13 @@ class AssessmentQuizService
         AssessmentQuiz $quiz,
         array $data
     ): AssessmentQuiz {
-        return DB::transaction(function () use ($quiz, $data) {
+        $oldImagePaths = [];
+
+        $updatedQuiz = DB::transaction(function () use (
+            $quiz,
+            $data,
+            &$oldImagePaths
+        ) {
             $quiz = AssessmentQuiz::query()
                 ->lockForUpdate()
                 ->findOrFail($quiz->id);
@@ -71,9 +72,10 @@ class AssessmentQuizService
                 throw new HttpException(409, 'This assessment cannot be edited after a student has started an attempt. Create a new assessment version instead.');
             }
 
-            $total = collect($data['questions'])->sum(
-                fn ($question) => (int) $question['marks']
-            );
+            $oldImagePaths = $quiz->questions()
+                ->whereNotNull('image_path')
+                ->pluck('image_path')
+                ->all();
 
             $title = trim($data['title']);
 
@@ -87,7 +89,7 @@ class AssessmentQuizService
                 'duration_minutes' => $data['duration_minutes'] ?? null,
                 'attempts_allowed' => $data['attempts_allowed']
                     ?? $quiz->attempts_allowed,
-                'total_marks' => $total,
+                'total_marks' => $data['total_marks'],
                 'passing_marks' => $data['passing_marks'] ?? 0,
                 'shuffle_questions' => $data['shuffle_questions'] ?? false,
                 'shuffle_options' => $data['shuffle_options'] ?? false,
@@ -100,6 +102,13 @@ class AssessmentQuizService
 
             return $quiz->fresh()->load('questions.options');
         }, 3);
+
+        // Delete replaced images only after the database transaction succeeds.
+        if (!empty($oldImagePaths)) {
+            Storage::disk('public')->delete($oldImagePaths);
+        }
+
+        return $updatedQuiz;
     }
 
     public function delete(AssessmentQuiz $quiz): void
@@ -194,11 +203,30 @@ class AssessmentQuizService
                     $options = $options->shuffle()->values();
                 }
 
+                // $snapshot = [
+                //     'question_text' => $question->question_text,
+                //     'type' => $question->type,
+                //     'marks' => $question->marks,
+                //     'explanation' => $question->explanation,
+                //     'options' => $options->map(
+                //         fn ($option) => [
+                //             'id' => $option->id,
+                //             'option_text' => $option->option_text,
+                //             'is_correct' => (bool) $option->is_correct,
+                //         ]
+                //     )->all(),
+                // ];
+
                 $snapshot = [
                     'question_text' => $question->question_text,
                     'type' => $question->type,
                     'marks' => $question->marks,
+                    'difficulty_level' => $question->difficulty_level,
+                    'difficulty_score' => $question->difficulty_score,
+                    'image_path' => $question->image_path,
+                    'image_url' => $question->image_url,
                     'explanation' => $question->explanation,
+
                     'options' => $options->map(
                         fn ($option) => [
                             'id' => $option->id,
@@ -317,25 +345,6 @@ class AssessmentQuizService
                     : now(),
             ]);
 
-            // $response = [
-            //     'attempt_question_id' => $attemptQuestion->id,
-            //     'saved' => true,
-            // ];
-
-            // if (
-            //     $attempt->quiz->mode === 'practice'
-            //     && $selected !== []
-            // ) {
-            //     $response['feedback'] = [
-            //         'is_correct' => $isCorrect,
-            //         'correct_option_ids' => $correct,
-            //         'explanation' => $snapshot['explanation'],
-            //     ];
-            // }
-            // return $response;
-
-            // Never expose correct answers while an attempt is in progress.
-            // Feedback and correct option IDs are available only after submission.
             return [
                 'attempt_question_id' => $attemptQuestion->id,
                 'saved' => true,
@@ -399,12 +408,22 @@ class AssessmentQuizService
         array $questions
     ): void {
         foreach ($questions as $index => $questionData) {
+            $imagePath = null;
+
+            if (!empty($questionData['image'])) {
+                $imagePath = $questionData['image']
+                    ->store('assessment-questions', 'public');
+            }
+
             $question = $quiz->questions()->create([
                 'question_text' => trim(
                     $questionData['question_text']
                 ),
                 'type' => $questionData['type'],
                 'marks' => $questionData['marks'],
+                'difficulty_level' => $questionData['difficulty_level'],
+                'difficulty_score' => $questionData['difficulty_score'],
+                'image_path' => $imagePath,
                 'explanation' => $questionData['explanation'] ?? null,
                 'sort_order' => $index + 1,
             ]);
@@ -529,6 +548,10 @@ class AssessmentQuizService
                         'type' => $snapshot['type'],
                         'marks' => $snapshot['marks'],
 
+                        'difficulty_level' => $snapshot['difficulty_level'] ?? 'Easy',
+                        'difficulty_score' => $snapshot['difficulty_score'] ?? 1,
+                        'image_url' => $snapshot['image_url'] ?? null,
+
                         // Never send is_correct in the question payload.
                         'options' => collect($snapshot['options'])
                             ->map(fn ($option) => [
@@ -540,28 +563,6 @@ class AssessmentQuizService
                         'selected_option_ids' => $row->selected_option_ids ?? [],
                     ];
 
-                    // if (
-                    //     $finished
-                    //     || (
-                    //         $attempt->quiz->mode === 'practice'
-                    //         && $row->selected_option_ids
-                    //     )
-                    // ) {
-                    //     $question['feedback'] = [
-                    //         'is_correct' => (bool) $row->is_correct,
-
-                    //         'correct_option_ids' => collect(
-                    //             $snapshot['options']
-                    //         )
-                    //             ->where('is_correct', true)
-                    //             ->pluck('id')
-                    //             ->values(),
-
-                    //         'explanation' => $snapshot['explanation'],
-                    //     ];
-                    // }
-
-                    // Reveal answer key and feedback only after the attempt is finished.
                     if ($finished) {
                         $question['feedback'] = [
                             'is_correct' => (bool) $row->is_correct,
