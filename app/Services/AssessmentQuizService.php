@@ -68,8 +68,23 @@ class AssessmentQuizService
                 ->lockForUpdate()
                 ->findOrFail($quiz->id);
 
+            // if ($quiz->attempts()->exists()) {
+            //     throw new HttpException(409, 'This assessment cannot be edited after a student has started an attempt. Create a new assessment version instead.');
+            // }
+
             if ($quiz->attempts()->exists()) {
-                throw new HttpException(409, 'This assessment cannot be edited after a student has started an attempt. Create a new assessment version instead.');
+                // Only status update is allowed after an attempt exists.
+                if (
+                    count(array_diff(array_keys($data), ['status'])) > 0
+                    || !array_key_exists('status', $data)
+                ) {
+                    throw new HttpException(409, 'This assessment cannot be edited after a student has started an attempt. Only status can be changed.');
+                }
+                $quiz->update([
+                    'status' => $data['status'],
+                ]);
+
+                return $quiz->fresh()->load('questions.options');
             }
 
             $oldImagePaths = $quiz->questions()
@@ -202,20 +217,6 @@ class AssessmentQuizService
                 if ($quiz->shuffle_options) {
                     $options = $options->shuffle()->values();
                 }
-
-                // $snapshot = [
-                //     'question_text' => $question->question_text,
-                //     'type' => $question->type,
-                //     'marks' => $question->marks,
-                //     'explanation' => $question->explanation,
-                //     'options' => $options->map(
-                //         fn ($option) => [
-                //             'id' => $option->id,
-                //             'option_text' => $option->option_text,
-                //             'is_correct' => (bool) $option->is_correct,
-                //         ]
-                //     )->all(),
-                // ];
 
                 $snapshot = [
                     'question_text' => $question->question_text,
