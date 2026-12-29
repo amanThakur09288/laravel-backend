@@ -100,9 +100,11 @@ class QuizAttemptService
                 ])
                 ->count();
 
+            // Course-linked quizzes can be retried until the student passes.
+            // Standalone quizzes retain their configured attempt limit.
             if (
-                $usedAttempts >=
-                (int) $quiz->attempts_allowed
+                !$quiz->course_id
+                && $usedAttempts >= (int) $quiz->attempts_allowed
             ) {
                 $this->fail(
                     'You have no attempts remaining.',

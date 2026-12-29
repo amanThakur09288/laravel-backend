@@ -9,6 +9,8 @@ use App\Models\CourseCertificate;
 use App\Models\CourseEnrollment;
 use App\Models\CourseLesson;
 use App\Models\LessonProgress;
+use App\Models\Quiz;
+use App\Models\QuizAttempt;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -106,7 +108,7 @@ class StudentLearningController extends Controller
             ->latest('enrolled_at')
             ->get();
 
-        $courses = $enrollments->map(function ($enrollment) {
+        $courses = $enrollments->map(function ($enrollment) use ($user) {
             $lessons = $enrollment->course->sections->flatMap->lessons;
 
             $progressByLesson = $enrollment->progress
@@ -128,6 +130,63 @@ class StudentLearningController extends Controller
                 $duration,
                 $enrollment->progress->sum('watched_seconds')
             );
+
+            $lessonQuizProgress = $lessons->map(function ($lesson) use ($user) {
+                $lessonQuizzes = Quiz::query()
+                    ->where('course_lesson_id', $lesson->id)
+                    ->where('status', 'published')
+                    ->get(['id', 'title', 'passing_marks']);
+
+                return [
+                    'lesson_id' => (int) $lesson->id,
+                    'quizzes' => $lessonQuizzes->map(function ($quiz) use ($user) {
+                        $passedAttempt = QuizAttempt::query()
+                            ->where('quiz_id', $quiz->id)
+                            ->where('user_id', $user->id)
+                            ->whereIn('status', ['submitted', 'expired'])
+                            ->where('score', '>=', $quiz->passing_marks)
+                            ->latest('submitted_at')
+                            ->first(['id', 'score', 'submitted_at']);
+
+                        $latestAttempt = QuizAttempt::query()
+                            ->where('quiz_id', $quiz->id)
+                            ->where('user_id', $user->id)
+                            ->whereIn('status', ['submitted', 'expired'])
+                            ->latest('submitted_at')
+                            ->first(['id', 'score', 'status', 'submitted_at']);
+
+                        return [
+                            'quiz_id' => (int) $quiz->id,
+                            'title' => $quiz->title,
+                            'passed' => (bool) $passedAttempt,
+                            'latest_score' => $latestAttempt?->score,
+                            'attempt_id' => $latestAttempt?->id,
+                        ];
+                    })->values(),
+                ];
+            })->values();
+
+            // A lesson is effectively complete only when its video progress
+            // is complete and every published quiz assigned to it is passed.
+            $lessonCompletion = $lessons->mapWithKeys(function ($lesson) use (
+                $progressByLesson,
+                $lessonQuizProgress
+            ) {
+                $quizProgress = $lessonQuizProgress->first(
+                    fn ($item) => (int) $item['lesson_id'] === (int) $lesson->id
+                );
+
+                $allQuizzesPassed = collect($quizProgress['quizzes'] ?? [])
+                    ->every(fn ($quiz) => (bool) $quiz['passed']);
+
+                return [
+                    $lesson->id => (bool) optional(
+                        $progressByLesson->get($lesson->id)
+                    )->is_completed && $allQuizzesPassed,
+                ];
+            });
+
+            $completed = $lessonCompletion->filter()->count();
 
             return [
                 'enrollment_id' => $enrollment->id,
@@ -161,9 +220,7 @@ class StudentLearningController extends Controller
 
                 'pending_activities' => $lessons
                     ->filter(
-                        fn ($lesson) => !optional(
-                            $progressByLesson->get($lesson->id)
-                        )->is_completed
+                        fn ($lesson) => !($lessonCompletion[$lesson->id] ?? false)
                     )
                     ->map(fn ($lesson) => [
                         'lesson_id' => $lesson->id,
@@ -171,9 +228,9 @@ class StudentLearningController extends Controller
                     ])
                     ->values(),
 
-                'completed_lesson_ids' => $enrollment->progress
-                    ->where('is_completed', true)
-                    ->pluck('course_lesson_id')
+                'completed_lesson_ids' => $lessonCompletion
+                    ->filter()
+                    ->keys()
                     ->values(),
 
                 // Per-lesson progress, including the saved video position.
@@ -183,9 +240,11 @@ class StudentLearningController extends Controller
                         'watched_seconds' => (int) $progress->watched_seconds,
                         'last_position_seconds' => (int) $progress->last_position_seconds,
                         'progress_percent' => (int) $progress->progress_percent,
-                        'is_completed' => (bool) $progress->is_completed,
+                        'is_completed' => (bool) ($lessonCompletion[$progress->course_lesson_id] ?? false),
                     ])
                     ->values(),
+
+                'lesson_quiz_progress' => $lessonQuizProgress,
 
                 'completed_videos' => $completed,
                 'pending_videos' => max(0, $totalLessons - $completed),
@@ -199,8 +258,11 @@ class StudentLearningController extends Controller
         $courseIds = $enrollments->pluck('course_id')->unique();
 
         // Existing Course Quiz history.
-        $quizAttempts = \App\Models\QuizAttempt::with(
-            'quiz:id,title,course_id,batch_id'
+        // $quizAttempts = QuizAttempt::with(
+        //     'quiz:id,title,course_id,batch_id'
+        // )
+        $quizAttempts = QuizAttempt::with(
+            'quiz:id,title,course_id,batch_id,passing_marks'
         )
             ->where('user_id', $user->id)
             ->whereHas('quiz', function ($query) use (
@@ -384,13 +446,31 @@ class StudentLearningController extends Controller
 
         $progress->last_watched_at = now();
 
-        if (
-            $duration > 0
-            && $progress->watched_seconds >= ceil($duration * 0.90)
-        ) {
+        $requiredQuizzes = Quiz::query()
+            ->where('course_lesson_id', $lesson->id)
+            ->where('status', 'published')
+            ->get(['id', 'passing_marks']);
+
+        $allRequiredQuizzesPassed = $requiredQuizzes->every(function ($quiz) use ($request) {
+            return QuizAttempt::query()
+                ->where('quiz_id', $quiz->id)
+                ->where('user_id', $request->user()->id)
+                ->whereIn('status', ['submitted', 'expired'])
+                ->where('score', '>=', $quiz->passing_marks)
+                ->exists();
+        });
+
+        $videoRequirementMet = $duration > 0
+            && $progress->watched_seconds >= ceil($duration * 0.90);
+
+        if ($videoRequirementMet && $allRequiredQuizzesPassed) {
             $progress->is_completed = true;
             $progress->completed_at = $progress->completed_at ?? now();
             $progress->progress_percent = 100;
+        } elseif (!$allRequiredQuizzesPassed) {
+            $progress->is_completed = false;
+            $progress->completed_at = null;
+            $progress->progress_percent = min(99, (int) $progress->progress_percent);
         }
 
         $progress->save();
@@ -531,6 +611,23 @@ class StudentLearningController extends Controller
             ->count();
 
         if ($completedCount < $lessons->count()) {
+            return;
+        }
+
+        $hasUnpassedRequiredQuiz = Quiz::query()
+            ->whereIn('course_lesson_id', $lessons->pluck('id'))
+            ->where('status', 'published')
+            ->get(['id', 'passing_marks'])
+            ->contains(function ($quiz) use ($enrollment) {
+                return !QuizAttempt::query()
+                    ->where('quiz_id', $quiz->id)
+                    ->where('user_id', $enrollment->user_id)
+                    ->whereIn('status', ['submitted', 'expired'])
+                    ->where('score', '>=', $quiz->passing_marks)
+                    ->exists();
+            });
+
+        if ($hasUnpassedRequiredQuiz) {
             return;
         }
 
