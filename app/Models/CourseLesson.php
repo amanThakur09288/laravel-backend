@@ -46,4 +46,12 @@ class CourseLesson extends Model
             'course_lesson_id'
         );
     }
+
+    public function resources(): HasMany
+    {
+        return $this->hasMany(
+            CourseResource::class,
+            'course_lesson_id'
+        );
+    }
 }

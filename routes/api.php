@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\BatchController;
 use App\Http\Controllers\Api\ContactMessageController;
 use App\Http\Controllers\Api\CourseController;
 use App\Http\Controllers\Api\CourseLessonController;
+use App\Http\Controllers\Api\CourseResourceController;
 use App\Http\Controllers\Api\CourseSectionController;
 use App\Http\Controllers\Api\HelloController;
 use App\Http\Controllers\Api\ProductController;
@@ -35,10 +36,7 @@ Route::get('/public/courses', [CourseController::class, 'publicIndex']);
 Route::get('/public/courses/{slug}', [CourseController::class, 'publicShow'])
     ->where('slug', '[a-z0-9\-]+');
 
-Route::get(
-    '/public/courses/{slug}/lessons/{lesson}/video',
-    [CourseController::class, 'streamLessonVideo']
-)->name('public.courses.lessons.video');
+Route::get('/public/courses/{slug}/lessons/{lesson}/video', [CourseController::class, 'streamLessonVideo'])->name('public.courses.lessons.video');
 
 Route::get('/public/services', [ServiceController::class, 'publicIndex']);
 
@@ -94,6 +92,18 @@ Route::middleware([
     Route::get('/assessment-attempts/{attempt}/result', [AssessmentAttemptController::class, 'result'])->whereNumber('attempt');
 
     /*
+|--------------------------------------------------------------------------
+| STUDENT COURSE RESOURCES
+|--------------------------------------------------------------------------
+*/
+
+    Route::get('/sections/{section}/resources', [CourseResourceController::class, 'studentSectionIndex']);
+    Route::get('/sections/{section}/lessons/{lesson}/resources', [CourseResourceController::class, 'studentLessonIndex']);
+    Route::get('/course-resources/{resource}/download', [CourseResourceController::class, 'download'])->name('student.course-resources.download');
+    Route::get('/course-resources/{resource}/preview', [CourseResourceController::class, 'preview'])->name('student.course-resources.preview');
+    Route::get('/course-resources/{resource}/activity', [CourseResourceController::class, 'activity'])->name('student.course-resources.activity');
+
+    /*
     |--------------------------------------------------------------------------
     | STUDENT LEARNING DASHBOARD AND ENROLLMENT
     |--------------------------------------------------------------------------
@@ -139,6 +149,20 @@ Route::middleware([
     // Standalone Assessment Quiz - Admin and Teacher routes.
     Route::apiResource('assessments', AssessmentQuizController::class);
 
+    /*
+|--------------------------------------------------------------------------
+| MODULE AND LESSON RESOURCES
+|--------------------------------------------------------------------------
+*/
+
+    // Module resources
+    Route::get('/sections/{section}/resources', [CourseResourceController::class, 'sectionIndex']);
+    Route::post('/sections/{section}/resources', [CourseResourceController::class, 'storeSection']);
+    // Lesson resources
+    Route::get('/sections/{section}/lessons/{lesson}/resources', [CourseResourceController::class, 'lessonIndex']);
+    Route::post('/sections/{section}/lessons/{lesson}/resources', [CourseResourceController::class, 'storeLesson']);
+    // Delete module or lesson resource
+    Route::delete('/sections/{section}/resources/{resource}', [CourseResourceController::class, 'destroy']);
     /*
     |--------------------------------------------------------------------------
     | COURSES AND BATCHES

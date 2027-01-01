@@ -38,4 +38,12 @@ class CourseSection extends Model
             'course_section_id'
         );
     }
+
+    public function resources(): HasMany
+    {
+        return $this->hasMany(
+            CourseResource::class,
+            'course_section_id'
+        );
+    }
 }
