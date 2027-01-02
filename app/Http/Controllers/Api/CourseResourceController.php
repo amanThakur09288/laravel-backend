@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Course;
 use App\Models\CourseEnrollment;
 use App\Models\CourseLesson;
 use App\Models\CourseResource;
@@ -15,21 +16,66 @@ use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Process\Process;
+
 class CourseResourceController extends Controller
 {
     private const DOCUMENT_EXTENSIONS = [
-        'pdf',
-        'ppt',
-        'pptx',
-        'doc',
-        'docx',
-        'xls',
-        'xlsx',
+        'pdf', 'ppt', 'pptx', 'doc', 'docx', 'xls', 'xlsx',
     ];
 
     /*
     |--------------------------------------------------------------------------
-    | ADMIN / TEACHER
+    | ADMIN / TEACHER - COURSE RESOURCES
+    |--------------------------------------------------------------------------
+    */
+
+    public function courseIndex(Course $course): JsonResponse
+    {
+        $this->ensureCourseStaffAccess($course);
+
+        return response()->json([
+            'success' => true,
+            'data' => $course->resources()
+                ->whereNull('course_section_id')
+                ->whereNull('course_lesson_id')
+                ->orderBy('sort_order')
+                ->get(),
+        ]);
+    }
+
+    public function storeCourse(
+        Request $request,
+        Course $course
+    ): JsonResponse {
+        $this->ensureCourseStaffAccess($course);
+
+        return $this->storeResource($request, $course, null, null);
+    }
+
+    public function destroyCourse(
+        Course $course,
+        CourseResource $resource
+    ): JsonResponse {
+        $this->ensureCourseStaffAccess($course);
+
+        abort_unless(
+            (int) $resource->course_id === (int) $course->id
+            && !$resource->course_section_id
+            && !$resource->course_lesson_id,
+            404
+        );
+
+        $this->deleteResource($resource);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Resource deleted successfully.',
+        ]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | ADMIN / TEACHER - MODULE AND LESSON RESOURCES
     |--------------------------------------------------------------------------
     */
 
@@ -66,7 +112,11 @@ class CourseResourceController extends Controller
     ): JsonResponse {
         $this->ensureStaffAccess($section);
 
-        return $this->storeResource($request, $section, null);
+        $course = $section->course;
+
+        abort_unless($course, 404);
+
+        return $this->storeResource($request, $course, $section, null);
     }
 
     public function storeLesson(
@@ -77,7 +127,11 @@ class CourseResourceController extends Controller
         $this->ensureStaffAccess($section);
         $this->ensureLessonBelongsToSection($section, $lesson);
 
-        return $this->storeResource($request, $section, $lesson);
+        $course = $section->course;
+
+        abort_unless($course, 404);
+
+        return $this->storeResource($request, $course, null, $lesson);
     }
 
     public function destroy(
@@ -92,9 +146,7 @@ class CourseResourceController extends Controller
 
         abort_unless($belongsToSection, 404);
 
-        Storage::disk('local')->delete($resource->storage_path);
-
-        $resource->delete();
+        $this->deleteResource($resource);
 
         return response()->json([
             'success' => true,
@@ -107,6 +159,24 @@ class CourseResourceController extends Controller
     | STUDENT RESOURCE LISTING
     |--------------------------------------------------------------------------
     */
+
+    public function studentCourseIndex(Course $course): JsonResponse
+    {
+        $this->ensureStudentCourseEnrollment($course);
+
+        $resources = $course->resources()
+            ->whereNull('course_section_id')
+            ->whereNull('course_lesson_id')
+            ->orderBy('sort_order')
+            ->get()
+            ->map(fn (CourseResource $resource) => $this->studentResourceData($resource)
+            );
+
+        return response()->json([
+            'success' => true,
+            'data' => $resources,
+        ]);
+    }
 
     public function studentSectionIndex(
         CourseSection $section
@@ -155,19 +225,13 @@ class CourseResourceController extends Controller
     public function download(
         CourseResource $resource
     ): BinaryFileResponse {
-        abort_unless(
-            $resource->resource_type === 'document',
-            404
-        );
+        abort_unless($resource->resource_type === 'document', 404);
 
         $this->ensureStudentResourceAccess($resource);
 
         $disk = Storage::disk('local');
 
-        abort_unless(
-            $disk->exists($resource->storage_path),
-            404
-        );
+        abort_unless($disk->exists($resource->storage_path), 404);
 
         return response()->download(
             $disk->path($resource->storage_path),
@@ -185,22 +249,15 @@ class CourseResourceController extends Controller
     |--------------------------------------------------------------------------
     */
 
-    public function preview(
-        CourseResource $resource
-    ): Response {
-        abort_unless(
-            $resource->resource_type === 'document',
-            404
-        );
+    public function preview(CourseResource $resource): Response
+    {
+        abort_unless($resource->resource_type === 'document', 404);
 
         $this->ensureStudentResourceAccess($resource);
 
         $disk = Storage::disk('local');
 
-        abort_unless(
-            $disk->exists($resource->storage_path),
-            404
-        );
+        abort_unless($disk->exists($resource->storage_path), 404);
 
         $extension = strtolower(
             pathinfo($resource->original_name, PATHINFO_EXTENSION)
@@ -212,7 +269,6 @@ class CourseResourceController extends Controller
             'Unsupported document format.'
         );
 
-        // PDF files can be displayed directly.
         if ($extension === 'pdf') {
             return response(
                 $disk->get($resource->storage_path),
@@ -226,7 +282,6 @@ class CourseResourceController extends Controller
             );
         }
 
-        // Office documents must be converted to PDF.
         $sourcePath = $disk->path($resource->storage_path);
 
         $previewDirectory = storage_path(
@@ -296,31 +351,22 @@ class CourseResourceController extends Controller
     |--------------------------------------------------------------------------
     */
 
-    public function activity(
-        CourseResource $resource
-    ): Response {
-        abort_unless(
-            $resource->resource_type === 'interactive',
-            404
-        );
+    public function activity(CourseResource $resource): Response
+    {
+        abort_unless($resource->resource_type === 'interactive', 404);
 
         $this->ensureStudentResourceAccess($resource);
 
         $disk = Storage::disk('local');
 
-        abort_unless(
-            $disk->exists($resource->storage_path),
-            404
-        );
+        abort_unless($disk->exists($resource->storage_path), 404);
 
         return response(
             $disk->get($resource->storage_path),
             200,
             [
                 'Content-Type' => 'text/html; charset=UTF-8',
-
                 'Content-Disposition' => 'inline; filename="activity.html"',
-
                 'Content-Security-Policy' => 'sandbox allow-scripts allow-forms; '
                     ."default-src 'self' data: blob:; "
                     ."img-src 'self' data: blob:; "
@@ -329,7 +375,6 @@ class CourseResourceController extends Controller
                     ."script-src 'self' 'unsafe-inline'; "
                     ."connect-src 'none'; "
                     ."frame-ancestors 'self'",
-
                 'X-Content-Type-Options' => 'nosniff',
                 'Cache-Control' => 'private, no-store',
             ]
@@ -344,37 +389,21 @@ class CourseResourceController extends Controller
 
     private function storeResource(
         Request $request,
-        CourseSection $section,
+        Course $course,
+        ?CourseSection $section,
         ?CourseLesson $lesson
     ): JsonResponse {
         $validated = $request->validate([
-            'title' => [
-                'required',
-                'string',
-                'max:255',
-            ],
-
+            'title' => ['required', 'string', 'max:255'],
             'resource_type' => [
                 'required',
-                Rule::in([
-                    'document',
-                    'interactive',
-                ]),
+                Rule::in(['document', 'interactive']),
             ],
-
-            'file' => [
-                'required',
-                'file',
-                'max:51200',
-            ],
+            'file' => ['required', 'file', 'max:51200'],
         ]);
 
         $file = $request->file('file');
-
-        $extension = strtolower(
-            $file->getClientOriginalExtension()
-        );
-
+        $extension = strtolower($file->getClientOriginalExtension());
         $resourceType = $validated['resource_type'];
 
         if ($resourceType === 'interactive') {
@@ -401,11 +430,7 @@ class CourseResourceController extends Controller
             $directory = 'course-resources/activities';
         } else {
             abort_unless(
-                in_array(
-                    $extension,
-                    self::DOCUMENT_EXTENSIONS,
-                    true
-                ),
+                in_array($extension, self::DOCUMENT_EXTENSIONS, true),
                 422,
                 'Unsupported document format.'
             );
@@ -415,14 +440,11 @@ class CourseResourceController extends Controller
 
         $path = $file->store($directory, 'local');
 
-        abort_unless(
-            $path,
-            500,
-            'Unable to store resource.'
-        );
+        abort_unless($path, 500, 'Unable to store resource.');
 
         try {
             $resource = DB::transaction(function () use (
+                $course,
                 $section,
                 $lesson,
                 $file,
@@ -431,28 +453,20 @@ class CourseResourceController extends Controller
                 $resourceType
             ) {
                 return CourseResource::create([
-                    'course_section_id' => $lesson ? null : $section->id,
-
+                    'course_id' => $course->id,
+                    'course_section_id' => $section?->id,
                     'course_lesson_id' => $lesson?->id,
-
                     'resource_type' => $resourceType,
-
                     'title' => trim($validated['title']),
-
                     'original_name' => $file->getClientOriginalName(),
-
                     'storage_path' => $path,
-
                     'mime_type' => $file->getMimeType(),
-
                     'file_size' => $file->getSize(),
-
                     'sort_order' => 0,
                 ]);
             });
         } catch (\Throwable $exception) {
             Storage::disk('local')->delete($path);
-
             throw $exception;
         }
 
@@ -463,15 +477,35 @@ class CourseResourceController extends Controller
         ], 201);
     }
 
+    private function deleteResource(CourseResource $resource): void
+    {
+        Storage::disk('local')->delete($resource->storage_path);
+        $resource->delete();
+    }
+
     /*
     |--------------------------------------------------------------------------
     | ACCESS CHECKS
     |--------------------------------------------------------------------------
     */
 
-    private function ensureStaffAccess(
-        CourseSection $section
-    ): void {
+    private function ensureCourseStaffAccess(Course $course): void
+    {
+        $user = request()->user();
+
+        abort_unless(
+            $user
+            && $user->isStaff()
+            && (
+                $user->isAdmin()
+                || (int) $course->owner_id === (int) $user->id
+            ),
+            404
+        );
+    }
+
+    private function ensureStaffAccess(CourseSection $section): void
+    {
         $user = request()->user();
 
         abort_unless(
@@ -495,23 +529,21 @@ class CourseResourceController extends Controller
         );
     }
 
-    private function ensureStudentEnrollment(
-        CourseSection $section
-    ): void {
+    private function ensureStudentCourseEnrollment(Course $course): void
+    {
         $user = request()->user();
 
+        abort_unless($user && $user->isStudent(), 403);
+
         abort_unless(
-            $user && $user->isStudent(),
-            403
+            $course->status === Course::PUBLISHED_STATUS,
+            404
         );
 
         $enrolled = CourseEnrollment::query()
             ->where('user_id', $user->id)
-            ->where('course_id', $section->course_id)
-            ->whereIn('status', [
-                'active',
-                'completed',
-            ])
+            ->where('course_id', $course->id)
+            ->whereIn('status', ['active', 'completed'])
             ->exists();
 
         abort_unless(
@@ -519,34 +551,43 @@ class CourseResourceController extends Controller
             403,
             'You are not enrolled in this course.'
         );
+    }
 
-        abort_unless(
-            $section->status === 'published',
-            404
-        );
+    private function ensureStudentEnrollment(
+        CourseSection $section
+    ): void {
+        $user = request()->user();
+
+        abort_unless($user && $user->isStudent(), 403);
+
+        $this->ensureStudentCourseEnrollment($section->course);
+
+        abort_unless($section->status === 'published', 404);
     }
 
     private function ensureStudentResourceAccess(
         CourseResource $resource
     ): void {
-        $user = request()->user();
+        $course = $resource->course
+            ?? $resource->section?->course
+            ?? $resource->lesson?->section?->course;
 
-        abort_unless(
-            $user && $user->isStudent(),
-            403
-        );
+        abort_unless($course, 404);
 
-        $section = $resource->section
-            ?? $resource->lesson?->section;
+        $this->ensureStudentCourseEnrollment($course);
 
-        abort_unless(
-            $section && $section->status === 'published',
-            404
-        );
-
-        $this->ensureStudentEnrollment($section);
+        if ($resource->section) {
+            abort_unless($resource->section->status === 'published', 404);
+        }
 
         if ($resource->lesson) {
+            $section = $resource->lesson->section;
+
+            abort_unless(
+                $section && $section->status === 'published',
+                404
+            );
+
             abort_unless(
                 $resource->lesson->status === 'published',
                 404
@@ -572,25 +613,16 @@ class CourseResourceController extends Controller
             'file_size' => $resource->file_size,
 
             'download_url' => $resource->resource_type === 'document'
-                    ? route(
-                        'student.course-resources.download',
-                        $resource
-                    )
-                    : null,
+                ? route('student.course-resources.download', $resource)
+                : null,
 
             'activity_url' => $resource->resource_type === 'interactive'
-                    ? route(
-                        'student.course-resources.activity',
-                        $resource
-                    )
-                    : null,
+                ? route('student.course-resources.activity', $resource)
+                : null,
 
             'preview_url' => $resource->resource_type === 'document'
-             ? route(
-                 'student.course-resources.preview',
-                 $resource
-             )
-             : null,
+                ? route('student.course-resources.preview', $resource)
+                : null,
         ];
     }
 }

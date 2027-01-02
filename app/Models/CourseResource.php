@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class CourseResource extends Model
 {
     protected $fillable = [
+        'course_id',
         'course_section_id',
         'course_lesson_id',
         'resource_type',
@@ -27,6 +28,11 @@ class CourseResource extends Model
         'file_size' => 'integer',
         'sort_order' => 'integer',
     ];
+
+    public function course(): BelongsTo
+    {
+        return $this->belongsTo(Course::class, 'course_id');
+    }
 
     public function section(): BelongsTo
     {

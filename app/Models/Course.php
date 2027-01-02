@@ -77,4 +77,10 @@ class Course extends Model
     {
         return $this->hasMany(CourseCertificate::class, 'course_id');
     }
+
+    public function resources(): HasMany
+    {
+        return $this->hasMany(CourseResource::class, 'course_id')
+            ->orderBy('sort_order');
+    }
 }

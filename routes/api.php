@@ -102,7 +102,7 @@ Route::middleware([
     Route::get('/course-resources/{resource}/download', [CourseResourceController::class, 'download'])->name('student.course-resources.download');
     Route::get('/course-resources/{resource}/preview', [CourseResourceController::class, 'preview'])->name('student.course-resources.preview');
     Route::get('/course-resources/{resource}/activity', [CourseResourceController::class, 'activity'])->name('student.course-resources.activity');
-
+    Route::get('/courses/{course}/resources', [CourseResourceController::class, 'studentCourseIndex']);
     /*
     |--------------------------------------------------------------------------
     | STUDENT LEARNING DASHBOARD AND ENROLLMENT
@@ -163,6 +163,16 @@ Route::middleware([
     Route::post('/sections/{section}/lessons/{lesson}/resources', [CourseResourceController::class, 'storeLesson']);
     // Delete module or lesson resource
     Route::delete('/sections/{section}/resources/{resource}', [CourseResourceController::class, 'destroy']);
+    /*
+|--------------------------------------------------------------------------
+| COURSE-LEVEL RESOURCES
+|--------------------------------------------------------------------------
+*/
+
+    Route::get('/courses/{course}/resources', [CourseResourceController::class, 'courseIndex']);
+    Route::post('/courses/{course}/resources', [CourseResourceController::class, 'storeCourse']);
+    Route::delete('/courses/{course}/resources/{resource}', [CourseResourceController::class, 'destroyCourse']);
+
     /*
     |--------------------------------------------------------------------------
     | COURSES AND BATCHES
